@@ -1,0 +1,133 @@
+name: 'Bump & Release'
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version part to bump (ignored if custom_version is set)'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      custom_version:
+        description: 'Optional explicit version (e.g. 0.5.0), overrides bump'
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Calculate and update version
+        id: bump
+        env:
+          BUMP_TYPE: ${{ inputs.bump }}
+          CUSTOM_VERSION: ${{ inputs.custom_version }}
+        run: |
+          python3 - <<'EOF'
+          import json
+          import os
+          import re
+          import sys
+
+          with open("package.json", "r", encoding="utf-8") as f:
+              pkg_raw = f.read()
+
+          current = json.loads(pkg_raw)["version"]
+          custom = os.environ.get("CUSTOM_VERSION", "").strip().lstrip("v")
+          bump_type = os.environ["BUMP_TYPE"]
+
+          if custom:
+              if not re.fullmatch(r"\d+\.\d+\.\d+", custom):
+                  sys.exit(f"Invalid custom_version '{custom}'. Expected X.Y.Z (e.g. 0.5.0).")
+              new_version = custom
+          else:
+              m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", current)
+              if not m:
+                  sys.exit(f"Cannot parse current version '{current}' from package.json.")
+              major, minor, patch = map(int, m.groups())
+              if bump_type == "major":
+                  major, minor, patch = major + 1, 0, 0
+              elif bump_type == "minor":
+                  minor, patch = minor + 1, 0
+              elif bump_type == "patch":
+                  patch += 1
+              else:
+                  sys.exit(f"Unsupported bump type: {bump_type}")
+              new_version = f"{major}.{minor}.{patch}"
+
+          print(f"Bumping version: {current} -> {new_version}")
+
+          def replace_once(path, pattern, repl):
+              with open(path, "r", encoding="utf-8", newline="") as f:
+                  content = f.read()
+              updated, count = re.subn(pattern, repl, content, count=1, flags=re.MULTILINE)
+              if count != 1:
+                  sys.exit(f"Failed to update version in {path} (expected 1 match, got {count}).")
+              with open(path, "w", encoding="utf-8", newline="") as f:
+                  f.write(updated)
+
+          replace_once(
+              "package.json",
+              r'("version"\s*:\s*")[^"]+(")',
+              rf'\g<1>{new_version}\g<2>',
+          )
+          replace_once(
+              "src-tauri/tauri.conf.json",
+              r'("version"\s*:\s*")[^"]+(")',
+              rf'\g<1>{new_version}\g<2>',
+          )
+          replace_once(
+              "src-tauri/Cargo.toml",
+              r'(\[package\]\r?\nname\s*=\s*"cs2-demo-opener"\r?\nversion\s*=\s*")[^"]+(")',
+              rf'\g<1>{new_version}\g<2>',
+          )
+          replace_once(
+              "src-tauri/Cargo.lock",
+              r'(\[\[package\]\]\r?\nname\s*=\s*"cs2-demo-opener"\r?\nversion\s*=\s*")[^"]+(")',
+              rf'\g<1>{new_version}\g<2>',
+          )
+
+          tag = f"v{new_version}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={new_version}\n")
+              out.write(f"tag={tag}\n")
+          EOF
+
+      - name: Verify tag does not already exist
+        run: |
+          if git rev-parse "refs/tags/${{ steps.bump.outputs.tag }}" >/dev/null 2>&1; then
+            echo "Error: Tag ${{ steps.bump.outputs.tag }} already exists."
+            exit 1
+          fi
+
+      - name: Commit, tag, and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git commit -m "chore: bump version to ${{ steps.bump.outputs.version }}"
+          git tag -a "${{ steps.bump.outputs.tag }}" -m "Release ${{ steps.bump.outputs.tag }}"
+          git push origin HEAD --follow-tags
+
+  publish:
+    needs: bump
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.bump.outputs.tag }}

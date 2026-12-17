@@ -5,6 +5,12 @@ on:
     tags:
       - 'v*' # Trigger when pushing tags like v1.0.0, v0.1.1
   workflow_dispatch: # Allow manual trigger from GitHub Actions tab
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Tag to checkout and release (e.g. v0.4.4)'
+        required: false
+        type: string
 
 jobs:
   publish-tauri:
@@ -14,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -39,7 +47,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
+          tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: 'CS2 Demo Voice Opener v__VERSION__'
           releaseBody: 'Installers for CS2 Demo Voice Opener. Download the .msi or .exe below.'
           releaseDraft: true
