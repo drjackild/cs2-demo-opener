@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*' # Trigger when pushing tags like v1.0.0, v0.1.1
   workflow_dispatch: # Allow manual trigger from GitHub Actions tab
+    inputs:
+      tag:
+        description: 'Optional tag to checkout and release (e.g. v0.4.5)'
+        required: false
+        type: string
   workflow_call:
     inputs:
       tag:
